@@ -404,11 +404,24 @@ impl Document {
         None
     }
 
+    /// A section is settled when no worker result is outstanding for it, so its content and
+    /// height are final.
     #[cfg(test)]
-    pub fn has_pending_images(&self) -> bool {
+    fn is_settled(section: &Section) -> bool {
+        !matches!(
+            &section.content,
+            SectionContent::ImagePlaceholder(..)
+                | SectionContent::HeaderPlaceholder(..)
+                // Replaced by `Lines` (or an image, for mermaid) once highlighted.
+                | SectionContent::Code(..)
+        )
+    }
+
+    #[cfg(test)]
+    pub fn has_pending_content(&self) -> bool {
         self.sections
             .iter()
-            .any(|section| matches!(&section.content, SectionContent::ImagePlaceholder(..)))
+            .any(|section| !Self::is_settled(section))
     }
 
     // Update all link URLs that point to the link reference definition.
