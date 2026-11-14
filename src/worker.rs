@@ -521,8 +521,20 @@ async fn process_post_parse_events(
                         }
                     }
                     let mut hl = highlighter.fork();
-                    let text = tokio::task::spawn_blocking(move || hl.highlight(&language, lines))
-                        .await??;
+                    // The section must always be settled, so on failure (e.g. a code fence
+                    // without a language, or an unsupported one) fall back to the plain lines.
+                    let (highlighted, lines) = tokio::task::spawn_blocking(move || {
+                        let highlighted = hl.highlight(&language, &lines);
+                        (highlighted.map_err(|err| (language, err)), lines)
+                    })
+                    .await?;
+                    let text = match highlighted {
+                        Ok(text) => text,
+                        Err((language, err)) => {
+                            log::warn!("not highlighting code block ({language:?}): {err}");
+                            ratatui::text::Text::from(lines)
+                        }
+                    };
                     task_tx.send(Event::CodeLoaded(document_id, section_id, text))?;
                 }
             }

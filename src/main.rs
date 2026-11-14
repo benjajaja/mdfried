@@ -553,14 +553,14 @@ mod tests {
         log::debug!("poll_parsed completed");
     }
 
-    // Poll until parsed and no pending images.
-    fn poll_images_done(model: &mut Model) {
+    // Poll until no content is pending: images, headers and code blocks.
+    fn poll_settled(model: &mut Model) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while model.has_pending_images() {
+        while model.has_pending_content() {
             model.process_events().unwrap();
             assert!(
                 std::time::Instant::now() < deadline,
-                "timed out waiting for has_pending_images to be done"
+                "timed out waiting for has_pending_content to be done"
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -602,6 +602,22 @@ mod tests {
         );
     }
 
+    /// A code fence without a language (or an unsupported one) cannot be highlighted, but must
+    /// still settle.
+    #[test]
+    fn unhighlightable_code_is_settled() {
+        let (mut model, worker, _terminal) = setup(UserConfig::default().into());
+        model
+            .open(String::from(
+                "```\nplain code\n```\n\n```nosuchlang\nmore\n```",
+            ))
+            .unwrap();
+        poll_parsed(&mut model);
+        poll_settled(&mut model);
+        assert!(!model.has_pending_content());
+        teardown(model, worker);
+    }
+
     #[test]
     fn parse() {
         let config = UserConfig {
@@ -640,7 +656,7 @@ Goodbye."#,
         )))]
         assert_snapshot!("first parse image previews", terminal.backend());
         // Must load an image.
-        poll_images_done(&mut model);
+        poll_settled(&mut model);
         terminal
             .draw(|frame| {
                 view(&model, frame.buffer_mut());
@@ -677,7 +693,7 @@ Goodbye."#,
             ))
             .unwrap();
         poll_parsed(&mut model);
-        poll_images_done(&mut model);
+        poll_settled(&mut model);
 
         model
             .reparse(
@@ -758,7 +774,7 @@ Goodbye."#,
             ))
             .unwrap();
         poll_parsed(&mut model);
-        poll_images_done(&mut model);
+        poll_settled(&mut model);
 
         model
             .reparse(
@@ -789,7 +805,7 @@ Goodbye."#,
         )))]
         assert_snapshot!("reload add image preview", terminal.backend());
         // Must load an image.
-        poll_images_done(&mut model);
+        poll_settled(&mut model);
         terminal
             .draw(|frame| {
                 view(&model, frame.buffer_mut());
@@ -824,7 +840,7 @@ Goodbye."#,
             ))
             .unwrap();
         poll_parsed(&mut model);
-        poll_images_done(&mut model);
+        poll_settled(&mut model);
 
         model
             .reparse(
@@ -854,7 +870,7 @@ Goodbye.
         )))]
         assert_snapshot!("duplicate image preview", terminal.backend());
         // Must load an image.
-        poll_images_done(&mut model);
+        poll_settled(&mut model);
         terminal
             .draw(|frame| {
                 view(&model, frame.buffer_mut());

@@ -33,9 +33,9 @@ impl Highlighter {
     pub fn highlight(
         &mut self,
         language: &str,
-        lines: Vec<Line<'_>>,
+        lines: &[Line<'_>],
     ) -> Result<Text<'static>, Error> {
-        let code = lines.into_iter().map(|line| line.to_string()).join("\n");
+        let code = lines.iter().map(ToString::to_string).join("\n");
         self.hl
             .highlight(language, &code)
             .map_err(Into::<Error>::into)
@@ -78,7 +78,7 @@ mod tests {
         let result = hl
             .highlight(
                 "ada",
-                vec![
+                &[
                     Line::from("with Ada.Text_IO;"),
                     Line::from("procedure Hello is"),
                     Line::from("begin"),
