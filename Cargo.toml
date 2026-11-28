@@ -62,6 +62,7 @@ pretty_assertions = "1.4"
 insta = "1.44.3"
 criterion = "0.5.1"
 ctor = "0.2"
+tempfile = "3"
 
 [[bench]]
 name = "full_parse"

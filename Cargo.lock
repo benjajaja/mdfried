@@ -3722,6 +3722,7 @@ dependencies = [
  "reqwest",
  "resvg 0.47.0",
  "serde",
+ "tempfile",
  "textwrap",
  "tokio",
  "tokio-util",

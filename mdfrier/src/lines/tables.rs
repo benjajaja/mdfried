@@ -2,7 +2,7 @@ use unicode_width::UnicodeWidthStr as _;
 
 use super::{MdLineContainer, apply_decorators, nesting_to_prefix_spans};
 use crate::{
-    Line, LineKind, Mapper,
+    Line, LineKind, Mapper, TableLayoutAlgorithm, TableSymbol,
     link_tracker::TrackedUrl,
     markdown::{Modifier, Span, TableAlignment},
     wrap::wrap_md_spans,
@@ -81,55 +81,65 @@ pub(crate) fn table_to_lines<M: Mapper>(
     // Add padding (1 space on each side).
     let col_widths: Vec<usize> = col_widths.iter().map(|w| w + 2).collect();
 
-    // Per-column floor: smallest cell content in that column + padding, min 3.
-    let col_floors: Vec<usize> = (0..num_cols)
-        .map(|i| {
-            let min_content = std::iter::once(cell_vis_width(&decorated_header[i]))
-                .chain(
-                    decorated_rows
-                        .iter()
-                        .filter_map(|row| row.get(i))
-                        .map(|c| cell_vis_width(c)),
-                )
-                .min()
-                .unwrap_or(0);
-            (min_content + 2).max(3)
-        })
-        .collect();
-
-    // Per-column median: lower-median of all cell content widths + padding, min 3.
-    let col_medians: Vec<usize> = (0..num_cols)
-        .map(|i| {
-            let mut widths: Vec<usize> = std::iter::once(cell_vis_width(&decorated_header[i]))
-                .chain(
-                    decorated_rows
-                        .iter()
-                        .filter_map(|row| row.get(i))
-                        .map(|c| cell_vis_width(c)),
-                )
-                .collect();
-            widths.sort_unstable();
-            let median_content = widths[(widths.len() - 1) / 2];
-            (median_content + 2).max(3)
-        })
-        .collect();
-
     let table_width: usize = col_widths.iter().sum::<usize>() + num_cols + 1;
     let col_widths: Vec<usize> = if table_width > available_width && available_width > num_cols + 1
     {
-        let proportional = mapper
-            .table_proportional_columns()
-            .then(|| proportional_col_widths(&col_widths, available_width, num_cols))
-            .flatten();
-        proportional.unwrap_or_else(|| {
-            shrink_col_widths(
-                col_widths,
-                available_width,
-                num_cols,
-                &col_floors,
-                &col_medians,
-            )
-        })
+        match mapper.table_layout_algorithm() {
+            TableLayoutAlgorithm::Proportional => {
+                proportional_col_widths(&col_widths, available_width, num_cols).unwrap_or_else(
+                    || {
+                        // Too narrow for the minimums: shrink the widest column until it fits.
+                        let mut col_widths = col_widths;
+                        let no_floor = vec![1; num_cols];
+                        shrink_widest(&mut col_widths, available_width, num_cols, &no_floor);
+                        col_widths
+                    },
+                )
+            }
+            TableLayoutAlgorithm::Greedy => {
+                // Per-column floor: smallest cell content in that column + padding, min 3.
+                let col_floors: Vec<usize> = (0..num_cols)
+                    .map(|i| {
+                        let min_content = std::iter::once(cell_vis_width(&decorated_header[i]))
+                            .chain(
+                                decorated_rows
+                                    .iter()
+                                    .filter_map(|row| row.get(i))
+                                    .map(|c| cell_vis_width(c)),
+                            )
+                            .min()
+                            .unwrap_or(0);
+                        (min_content + 2).max(3)
+                    })
+                    .collect();
+
+                // Per-column median: lower-median of all cell content widths + padding, min 3.
+                let col_medians: Vec<usize> = (0..num_cols)
+                    .map(|i| {
+                        let mut widths: Vec<usize> =
+                            std::iter::once(cell_vis_width(&decorated_header[i]))
+                                .chain(
+                                    decorated_rows
+                                        .iter()
+                                        .filter_map(|row| row.get(i))
+                                        .map(|c| cell_vis_width(c)),
+                                )
+                                .collect();
+                        widths.sort_unstable();
+                        let median_content = widths[(widths.len() - 1) / 2];
+                        (median_content + 2).max(3)
+                    })
+                    .collect();
+
+                shrink_col_widths(
+                    col_widths,
+                    available_width,
+                    num_cols,
+                    &col_floors,
+                    &col_medians,
+                )
+            }
+        }
     } else {
         col_widths
     };
@@ -143,7 +153,7 @@ pub(crate) fn table_to_lines<M: Mapper>(
     //
     // base_offsets[i] = prefix_width + |"|"| + sum_{j<i}(col_widths[j] + |"|"|) + 1
     // where the trailing +1 is the mandatory leading " " of column i.
-    let vertical_w = mapper.table_vertical().width();
+    let vertical_w = mapper.table_symbol(TableSymbol::Vertical).width();
     let col_base_offsets: Vec<usize> = {
         let mut offsets = Vec::with_capacity(num_cols);
         let mut pos = prefix_width + vertical_w + 1;
@@ -158,22 +168,22 @@ pub(crate) fn table_to_lines<M: Mapper>(
     let build_border = |position: BorderPosition| -> Line {
         let (left, mid, right) = match position {
             BorderPosition::Top => (
-                mapper.table_top_left(),
-                mapper.table_top_junction(),
-                mapper.table_top_right(),
+                mapper.table_symbol(TableSymbol::TopLeft),
+                mapper.table_symbol(TableSymbol::TopJunction),
+                mapper.table_symbol(TableSymbol::TopRight),
             ),
             BorderPosition::HeaderSeparator => (
-                mapper.table_left_junction(),
-                mapper.table_cross(),
-                mapper.table_right_junction(),
+                mapper.table_symbol(TableSymbol::LeftJunction),
+                mapper.table_symbol(TableSymbol::Cross),
+                mapper.table_symbol(TableSymbol::RightJunction),
             ),
             BorderPosition::Bottom => (
-                mapper.table_bottom_left(),
-                mapper.table_bottom_junction(),
-                mapper.table_bottom_right(),
+                mapper.table_symbol(TableSymbol::BottomLeft),
+                mapper.table_symbol(TableSymbol::BottomJunction),
+                mapper.table_symbol(TableSymbol::BottomRight),
             ),
         };
-        let horizontal = mapper.table_horizontal();
+        let horizontal = mapper.table_symbol(TableSymbol::Horizontal);
 
         let mut spans = prefix_spans.clone();
         spans.push(Span::new(left.to_owned(), Modifier::TableBorder));
@@ -194,7 +204,7 @@ pub(crate) fn table_to_lines<M: Mapper>(
 
     // Helper to build row lines from pre-decorated cell spans.
     let build_row_lines = |row: &[Vec<Span>], is_header: bool| -> Vec<Line> {
-        let vertical = mapper.table_vertical();
+        let vertical = mapper.table_symbol(TableSymbol::Vertical);
 
         // Wrap each already-decorated cell and track links via wrap_md_spans.
         let wrapped_cells: Vec<Vec<(Vec<Span>, Vec<TrackedUrl>)>> = row
@@ -505,7 +515,7 @@ mod tests {
 
     use crate::link_tracker::TrackedUrl;
     use crate::markdown::MdIterator;
-    use crate::{DefaultMapper, Line, LineIterator, LineKind, Mapper};
+    use crate::{DefaultMapper, Line, LineIterator, LineKind, Mapper, TableLayoutAlgorithm};
 
     fn make_parser() -> Parser {
         let mut parser = Parser::new();
@@ -652,11 +662,15 @@ mod tests {
 ";
 
     fn render(source: &str, width: u16) -> Vec<String> {
+        render_with(source, width, &DefaultMapper {})
+    }
+
+    fn render_with(source: &str, width: u16, mapper: &impl Mapper) -> Vec<String> {
         let mut parser = make_parser();
         let mut inline_parser = make_inline_parser();
         let tree = parser.parse(source, None).unwrap();
         let iter = MdIterator::new(tree, &mut inline_parser, source);
-        LineIterator::new(iter, width, &DefaultMapper {})
+        LineIterator::new(iter, width, mapper)
             .map(|l| l.spans.iter().map(|s| s.content.as_str()).collect())
             .collect()
     }
@@ -677,6 +691,27 @@ mod tests {
                 lines.iter().all(|l| l.width() == first),
                 "all table lines must be equally wide at width {width}"
             );
+        }
+    }
+
+    #[test]
+    fn table_greedy_short_id_column_keeps_its_width() {
+        struct Greedy;
+        impl Mapper for Greedy {
+            fn table_layout_algorithm(&self) -> TableLayoutAlgorithm {
+                TableLayoutAlgorithm::Greedy
+            }
+        }
+        for width in [60, 80, 100, 125, 140] {
+            let lines = render_with(INVARIANTS, width, &Greedy);
+            for id in ["A1a", "A1b", "A2b"] {
+                assert!(
+                    lines.iter().any(|l| l.starts_with(&format!("| {id} |"))),
+                    "{id} must stay whole in its column at width {width}"
+                );
+            }
+            assert!(lines.iter().all(|l| l.width() == lines[0].width()));
+            assert!(lines[0].width() <= width as usize);
         }
     }
 
@@ -707,21 +742,9 @@ mod tests {
     }
 
     #[test]
-    fn table_proportional_columns_keep_longest_widest() {
-        struct Proportional;
-        impl Mapper for Proportional {
-            fn table_proportional_columns(&self) -> bool {
-                true
-            }
-        }
+    fn table_proportional_keeps_longest_widest() {
         for width in [40, 80, 120] {
-            let mut parser = make_parser();
-            let mut inline_parser = make_inline_parser();
-            let tree = parser.parse(INVARIANTS, None).unwrap();
-            let iter = MdIterator::new(tree, &mut inline_parser, INVARIANTS);
-            let lines: Vec<String> = LineIterator::new(iter, width, &Proportional)
-                .map(|l| l.spans.iter().map(|s| s.content.as_str()).collect())
-                .collect();
+            let lines = render(INVARIANTS, width);
             let first = lines[0].width();
             assert!(first <= width as usize, "table wider than {width}: {first}");
             assert!(
@@ -746,22 +769,7 @@ mod tests {
     }
 
     #[test]
-    fn table_proportional_columns_respect_minimums() {
-        struct Proportional;
-        impl Mapper for Proportional {
-            fn table_proportional_columns(&self) -> bool {
-                true
-            }
-        }
-        let render_p = |source: &str, width: u16| -> Vec<String> {
-            let mut parser = make_parser();
-            let mut inline_parser = make_inline_parser();
-            let tree = parser.parse(source, None).unwrap();
-            let iter = MdIterator::new(tree, &mut inline_parser, source);
-            LineIterator::new(iter, width, &Proportional)
-                .map(|l| l.spans.iter().map(|s| s.content.as_str()).collect())
-                .collect()
-        };
+    fn table_proportional_respects_minimums() {
         let inner = |border: &str| -> Vec<usize> {
             border
                 .trim_matches('+')
@@ -776,7 +784,7 @@ mod tests {
             "x".repeat(100),
             "界".repeat(10)
         );
-        let lines = render_p(&source, 20);
+        let lines = render(&source, 20);
         assert!(
             lines.iter().all(|l| l.width() == lines[0].width()),
             "ragged: {lines:#?}"
@@ -789,7 +797,7 @@ mod tests {
             "x".repeat(2000),
             "y".repeat(40)
         );
-        let lines = render_p(&source, 79);
+        let lines = render(&source, 79);
         assert!(
             lines.iter().all(|l| l.width() == lines[0].width()),
             "ragged: {lines:#?}"
@@ -803,7 +811,7 @@ mod tests {
             "|---".repeat(8),
             "| abcdefgh ".repeat(8)
         );
-        let lines = render_p(&source, 88);
+        let lines = render(&source, 88);
         assert_eq!(inner(&lines[0]), [7, 8, 8, 8, 8, 8, 8, 8]);
 
         // Raising narrow columns to the minimum takes the excess from the widest one,
@@ -814,7 +822,7 @@ mod tests {
             "y".repeat(40),
             "z".repeat(40)
         );
-        let lines = render_p(&source, 79);
+        let lines = render(&source, 79);
         assert_eq!(inner(&lines[0]), [65, 2, 2]);
     }
 }
