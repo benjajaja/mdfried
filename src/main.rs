@@ -19,7 +19,7 @@ use std::os::fd::IntoRawFd as _;
 
 use std::{
     fmt::Display,
-    io::{self, Read as _},
+    io::{self, Read as _, Write as _},
     path::PathBuf,
     sync::{
         Arc, OnceLock, RwLock,
@@ -282,6 +282,13 @@ fn main_with_args(matches: &ArgMatches) -> Result<(), Error> {
         crossterm::execute!(io::stderr(), EnableMouseCapture)?;
     }
     let watch_debounce_milliseconds = config.watch_debounce_milliseconds;
+    // Scroll what is on screen into the scrollback first, so the TUI doesn't overwrite it.
+    // Exactly one screenful of newlines moves everything above the cursor out of view.
+    {
+        let mut stdout = io::stdout();
+        stdout.write_all("\n".repeat(usize::from(terminal.size()?.height)).as_bytes())?;
+        stdout.flush()?;
+    }
     terminal.clear()?;
 
     if document_source.read()? == DocumentSource::BuiltIn(BuiltIn::Welcome)
