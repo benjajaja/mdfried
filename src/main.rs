@@ -302,7 +302,7 @@ fn main_with_args(matches: &ArgMatches) -> Result<(), Error> {
 
     if dump {
         drop(terminal);
-        if let Err(err) = run_dump(model) {
+        if let Err(err) = run_dump(model, false) {
             eprintln!("Dump error: {err}");
         }
     } else {
@@ -310,14 +310,24 @@ fn main_with_args(matches: &ArgMatches) -> Result<(), Error> {
             crossterm::execute!(io::stderr(), EnableMouseCapture)?;
         }
         terminal.clear()?;
-        if let Err(err) = run_loop(terminal, model) {
-            eprintln!("Runtime error: {err}");
-        }
+        let dump_model = match run_loop(terminal, model) {
+            Ok(dump_model) => dump_model,
+            Err(err) => {
+                eprintln!("Runtime error: {err}");
+                None
+            }
+        };
         drop(debouncer);
         if enable_mouse_capture {
             crossterm::execute!(io::stderr(), DisableMouseCapture)?;
         }
         crossterm::terminal::disable_raw_mode()?;
+        // `:dump`: print the document we already have, instead of parsing it again.
+        if let Some(model) = dump_model
+            && let Err(err) = run_dump(model, true)
+        {
+            eprintln!("Dump error: {err}");
+        }
     }
 
     match worker_thread.join() {

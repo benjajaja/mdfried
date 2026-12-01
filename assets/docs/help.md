@@ -54,6 +54,7 @@ Press enter to complete the input, then "search mode" is activated, which works 
 Command        | Description
 ---------------|------------
 `:back`        | Go back one entry in history
+`:dump`        | Leave the interactive view and print the current document
 `:help`        | Opens this help markdown document
 `:help configuration` | Opens the configuration help
 `:open <path>` | Open a file

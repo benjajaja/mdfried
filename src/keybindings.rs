@@ -12,7 +12,7 @@ use crate::{
     Error,
     cursor::{Cursor, CursorPointer},
     document::{LineExtra, SectionContent},
-    model::{CursorPositioning, InputQueue, Model},
+    model::{CommandOutcome, CursorPositioning, InputQueue, Model},
 };
 
 pub enum PollResult {
@@ -21,6 +21,8 @@ pub enum PollResult {
     /// Input was handled but don't render yet (e.g., reload triggered, wait for events)
     SkipRender,
     Quit,
+    /// Quit, then print the current document.
+    Dump,
 }
 
 pub fn poll(had_events: bool, model: &mut Model) -> Result<PollResult, Error> {
@@ -228,10 +230,9 @@ fn match_keycode(key: KeyEvent, model: &mut Model) -> Result<PollResult, Error> 
 
             match model.user_command_str(command) {
                 Err(err) => model.set_last_error(err),
-                Ok(quit) if quit => {
-                    return Ok(PollResult::Quit);
-                }
-                _ => {}
+                Ok(CommandOutcome::Quit) => return Ok(PollResult::Quit),
+                Ok(CommandOutcome::Dump) => return Ok(PollResult::Dump),
+                Ok(CommandOutcome::Continue) => {}
             }
         }
         KeyCode::Enter => {

@@ -53,6 +53,14 @@ pub struct Model {
     _shutdown: DropGuard,
 }
 
+/// What the runtime should do after a `:command`.
+pub enum CommandOutcome {
+    Continue,
+    Quit,
+    /// Leave the interactive view and print the current document.
+    Dump,
+}
+
 // The temporary keypress input queue for operations like search or movement-count prefix.
 // Stored in model, but the model methods should usually not be responsible for changing it.
 #[derive(PartialEq)]
@@ -775,26 +783,27 @@ impl Model {
     }
 
     /// User has typed `:some_command<Enter>`.
-    pub fn user_command_str(&mut self, command: String) -> Result<bool, Error> {
+    pub fn user_command_str(&mut self, command: String) -> Result<CommandOutcome, Error> {
         if let Ok(builtin) = BuiltIn::try_from(command.as_str()) {
             match builtin.source() {
-                (source, BuiltInResponse::Content(text)) => {
-                    self.open_new_source(source, text).map(|_| false)
-                }
+                (source, BuiltInResponse::Content(text)) => self
+                    .open_new_source(source, text)
+                    .map(|_| CommandOutcome::Continue),
                 (_, BuiltInResponse::Command(cmd)) => {
                     self.cmd_tx.send(cmd)?;
-                    Ok(false)
+                    Ok(CommandOutcome::Continue)
                 }
             }
         } else {
             match command.as_str() {
-                "q" | "quit" => Ok(true),
+                "q" | "quit" => Ok(CommandOutcome::Quit),
+                "dump" => Ok(CommandOutcome::Dump),
                 // builtin if builtin.starts_with("help") => self.open_builtin(builtin),
                 // builtin @ "changelog" => self.open_builtin(builtin),
-                "back" => self.history_pop().map(|_| false),
+                "back" => self.history_pop().map(|_| CommandOutcome::Continue),
                 _ => {
                     if let Some(path) = command.strip_prefix("open ") {
-                        self.open_file(path, None).map(|_| false)
+                        self.open_file(path, None).map(|_| CommandOutcome::Continue)
                     } else {
                         Err(Error::Command(CommandError::UnknownCommand(command)))
                     }

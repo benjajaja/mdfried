@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+* `:dump` command, to leave the TUI and print the current document, without parsing it again.
 * `table_row_separators` setting, to draw a line between every table row.
 * `table_layout_algorithm` setting: `"proportional"` or `"greedy"`.
 * `table_symbols` setting, to override any of the 11 table border symbols.

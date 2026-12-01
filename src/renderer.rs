@@ -15,7 +15,7 @@ use ratatui::{
 use crate::{
     error::Error,
     keybindings::{self, PollResult},
-    model::Model,
+    model::{InputQueue, Model},
     view::view,
 };
 
@@ -37,7 +37,10 @@ const DUMP_STALL_LIMIT: Duration = Duration::from_secs(5);
 /// This means, for example, if the user holds down the "scroll down" key, the model's scroll
 /// position continuously gets updated regardless of `terminal.draw()` slowness, and the scroll
 /// movement speed is consistent, and there is also no other "input buildup".
-pub fn run_loop(mut terminal: DefaultTerminal, mut model: Model) -> Result<(), Error> {
+///
+/// Returns the model if the user asked to dump the document (`:dump`), so it does not have to be
+/// parsed again.
+pub fn run_loop(mut terminal: DefaultTerminal, mut model: Model) -> Result<Option<Model>, Error> {
     // Quick, say hi!
     terminal.draw(|frame| {
         let cursor_position = view(&model, frame.buffer_mut());
@@ -59,11 +62,16 @@ pub fn run_loop(mut terminal: DefaultTerminal, mut model: Model) -> Result<(), E
         .spawn(move || -> Result<(), Error> { render(terminal, buf_in_rx, buf_out_tx) })?;
 
     let mut dropped = false;
+    let mut dump_requested = false;
     loop {
         let (had_events, _, had_reload) = model.process_events()?;
 
         let (had_input, skip_render) = match keybindings::poll(had_events, &mut model)? {
             PollResult::Quit => break,
+            PollResult::Dump => {
+                dump_requested = true;
+                break;
+            }
             PollResult::None => (false, false),
             PollResult::HadInput => (true, false),
             PollResult::SkipRender => (true, true),
@@ -114,7 +122,7 @@ pub fn run_loop(mut terminal: DefaultTerminal, mut model: Model) -> Result<(), E
         .join()
         .map_err(|err| Error::Thread(format!("{err:?}")))??;
 
-    Ok(())
+    Ok(dump_requested.then_some(model))
 }
 
 fn render(
@@ -154,10 +162,20 @@ fn render(
 ///
 /// Writes buffer rows sequentially to stdout — no cursor-position queries, no raw mode required.
 /// Works with both TTY and redirected stdout.
-pub fn dump(mut model: Model) -> Result<(), Error> {
+///
+/// With `from_tui`, the document of the model is used as it is, without parsing it again.
+pub fn dump(mut model: Model, from_tui: bool) -> Result<(), Error> {
     let mut out = io::BufWriter::new(io::stdout());
     let mut emitted = 0_u16;
-    let mut parsed = false;
+    // When coming from the TUI, the document has been parsed already.
+    let mut parsed = from_tui;
+    if from_tui {
+        model.cursor = Default::default();
+        model.input_queue = InputQueue::None;
+        // Erase the last TUI frame: cursor to top left, clear to end of screen. The frame covered
+        // the whole screen, and the previous content was scrolled away before it was drawn.
+        out.write_all(b"\x1b[H\x1b[J")?;
+    }
     let mut deadline = Instant::now() + DUMP_STALL_LIMIT;
     loop {
         let (_, had_done, _) = model.process_events()?;
