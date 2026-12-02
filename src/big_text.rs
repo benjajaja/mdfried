@@ -1,4 +1,4 @@
-use std::fmt::Write as _;
+use std::{fmt::Write as _, num::NonZeroU16};
 
 use crossterm::{Command as _, style::SetForegroundColor};
 use ratatui::{
@@ -65,19 +65,11 @@ impl<'a> BigText<'a> {
         }
     }
 
-    fn text_sizing_sequence(&self, area_width: u16) -> String {
+    /// Returns the sequence, and the width in cells of the (2 rows high) multicell it produces.
+    fn text_sizing_sequence(&self) -> (String, u16) {
         let (n, d) = BigText::size_ratio(self.tier);
 
         let mut symbol = String::new();
-
-        // Erase-character dance.
-        // We must erase anything inside area, which is 2 lines high and `area.width` wide.
-        // This must be done before we write the text.
-        // Also disable DECAWM, unsure if really necessary.
-        write!(symbol, "\x1b[{}X\x1B[?7l", area_width).expect("write to string");
-        write!(symbol, "\x1b[1B").expect("write to string");
-        write!(symbol, "\x1b[{}X\x1B[?7l", area_width).expect("write to string");
-        write!(symbol, "\x1b[1A").expect("write to string");
 
         if let Some(color) = self.color {
             SetForegroundColor(color.into_crossterm())
@@ -85,6 +77,7 @@ impl<'a> BigText<'a> {
                 .expect("write to string");
         }
 
+        let mut cells_width: u16 = 0;
         let chars: Vec<char> = self.text.chars().collect();
         for (chunk, chunk_width) in unicode_chunks(&chars, d) {
             // w=n for full chunks (width == d), round up for partial chunks to avoid clipping
@@ -94,6 +87,8 @@ impl<'a> BigText<'a> {
                 (chunk_width * n).div_ceil(d)
             };
 
+            // Each chunk is a multicell of (s * w) x s cells, with s = 2.
+            cells_width = cells_width.saturating_add(2 * w as u16);
             write!(symbol, "\x1b]66;s=2:n={n}:d={d}:w={w};").expect("write to string");
             symbol.extend(chunk);
             write!(symbol, "\x1b\\").expect("write to string");
@@ -104,7 +99,7 @@ impl<'a> BigText<'a> {
             write!(symbol, "\x1b[0m").expect("write to string");
         }
 
-        symbol
+        (symbol, cells_width)
     }
 }
 
@@ -114,19 +109,27 @@ impl Widget for BigText<'_> {
             return;
         }
 
-        let symbol = self.text_sizing_sequence(area.width);
+        let (symbol, cells_width) = self.text_sizing_sequence();
+        let Some(cells_width) = NonZeroU16::new(cells_width.min(area.width)) else {
+            return;
+        };
 
-        // Skip entire text area except first cell
-        let mut skip_first = false;
-
+        // The sequence is written in the first cell, and draws a multicell covering the first
+        // `cells_width` cells of each row. ratatui must not write to those cells, or they would
+        // erase the multicell. ForcedWidth tells ratatui how many cells the sequence really
+        // occupies (rather than the width of the escape sequence's characters), so the cursor
+        // position is tracked correctly. All other cells in the area are left as regular blanks,
+        // so ratatui's diff clears whatever was there before.
         for y in area.top()..area.bottom() {
             for x in area.left()..area.right() {
-                if skip_first {
-                    buf.cell_mut((x, y))
-                        .map(|cell| cell.set_diff_option(CellDiffOption::Skip));
-                } else {
-                    skip_first = true;
-                    buf.cell_mut((x, y)).map(|cell| cell.set_symbol(&symbol));
+                let Some(cell) = buf.cell_mut((x, y)) else {
+                    continue;
+                };
+                if x == area.left() && y == area.top() {
+                    cell.set_symbol(&symbol);
+                    cell.set_diff_option(CellDiffOption::ForcedWidth(cells_width));
+                } else if x < area.left() + cells_width.get() {
+                    cell.set_diff_option(CellDiffOption::Skip);
                 }
             }
         }
