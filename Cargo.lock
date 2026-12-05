@@ -3733,7 +3733,7 @@ dependencies = [
 
 [[package]]
 name = "mdfrier"
-version = "3.0.9"
+version = "4.0.0"
 dependencies = [
  "arborium-tree-sitter",
  "bitflags 2.12.1",
