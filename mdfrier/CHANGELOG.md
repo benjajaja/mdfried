@@ -18,6 +18,10 @@
 
 ## [3.0.9] - 2026-10-12
 
+### Added
+- `hide_codeblock_language` method on `Mapper` trait, to hide the language label shown on code blocks.
+  Code blocks now display their language by default.
+
 ## [3.0.8] - 2026-09-18
 
 ### Fixed
