@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+* `--dump`, `-d` mode: dump the formatted markdown to stdout instead of running a TUI.
 * `table_row_separators` setting, to draw a line between every table row.
 * `table_layout_algorithm` setting: `"proportional"` or `"greedy"`.
 * `table_symbols` setting, to override any of the 11 table border symbols.
