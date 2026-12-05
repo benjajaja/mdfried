@@ -1,8 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [4.0.0] - 2026-12-05
 
 ### Added
+- `TableSymbol` enum, one variant per table border symbol.
 - `table_row_separators` method on `Mapper` trait, to draw a line between every table row.
 - `table_layout_algorithm` method on `Mapper` trait, returning the new `TableLayoutAlgorithm`:
   `Proportional` (default) or `Greedy` (the previous algorithm).
@@ -13,6 +14,7 @@
   implementors that overrode them must switch to matching on `TableSymbol`.
 - `StyledMapper` has rounded table corners (`╭╮╰╯`).
 - Too-wide tables shrink proportionally by default.
+- Smarter table column spacing, with three-step shrinking.
 
 ## [3.0.9] - 2026-10-12
 
