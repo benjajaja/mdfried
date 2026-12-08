@@ -49,6 +49,32 @@ impl FontRenderer {
     }
 }
 
+/// Text Sizing Protocol detection query: CPR, a width-2 space, CPR, a scale-2 space, CPR.
+/// https://sw.kovidgoyal.net/kitty/text-sizing-protocol/#detecting-if-the-terminal-supports-this-protocol
+const TEXT_SIZING_QUERY: &str = "\x1b[6n\x1b]66;w=2; \x07\x1b[6n\x1b]66;s=2; \x07\x1b[6n";
+
+/// Parse a raw cursor position report, `ESC [ row ; column R`, into `(column, row)`.
+fn parse_cpr(raw: &[u8]) -> Option<(u16, u16)> {
+    let body = raw.strip_prefix(b"\x1b[")?.strip_suffix(b"R")?;
+    let body = std::str::from_utf8(body).ok()?;
+    let (row, column) = body.split_once(';')?;
+    Some((column.parse().ok()?, row.parse().ok()?))
+}
+
+/// The terminal supports the Text Sizing Protocol if the cursor advanced exactly two columns on
+/// both the width and the scale queries. Anything but exactly three reports (e.g. inside tmux,
+/// where queries are repeated) is not trusted.
+fn detect_text_sizing(capabilities: &[Capability]) -> bool {
+    let cprs: Vec<(u16, u16)> = capabilities
+        .iter()
+        .filter_map(|cap| match cap {
+            Capability::Unhandled(raw) => parse_cpr(raw),
+            _ => None,
+        })
+        .collect();
+    matches!(cprs[..], [(x1, _), (x2, _), (x3, _)] if x2 == x1 + 2 && x3 == x2 + 2)
+}
+
 pub enum SetupResult {
     Aborted,
     TextSizing(Picker),
@@ -92,7 +118,11 @@ pub fn setup_graphics(
             timeout_ms: config
                 .stdio_query_timeout_ms
                 .unwrap_or_else(|| QueryStdioOptions::default().timeout_ms),
-            text_sizing_protocol: !config.ignore_text_sizing_protocol.unwrap_or(false),
+            extra_queries: if config.ignore_text_sizing_protocol.unwrap_or(false) {
+                Vec::new()
+            } else {
+                vec![TEXT_SIZING_QUERY.to_owned()]
+            },
             terminal_background_color_osc: true,
             #[cfg(not(windows))]
             kitty_shared_memory_object: QueryStdioOptions::probe_kitty_smo(),
@@ -116,9 +146,10 @@ pub fn setup_graphics(
         (picker, bg)
     };
 
-    let has_text_size_protocol = picker
-        .capabilities()
-        .contains(&Capability::TextSizingProtocol);
+    // tmux does not draw the Text Sizing Protocol correctly even if the outer terminal supports it
+    // (its screen state gets out of sync), so don't use it there. Headers render as images instead.
+    let has_text_size_protocol =
+        !picker.tmux_detected() && detect_text_sizing(picker.capabilities());
     if has_text_size_protocol {
         return Ok(SetupResult::TextSizing(picker));
     }
@@ -204,4 +235,34 @@ pub fn setup_graphics(
             background_color,
         )),
     ))
+}
+
+#[cfg(test)]
+mod text_sizing_tests {
+    use super::*;
+
+    fn cpr(row: u16, col: u16) -> Capability {
+        Capability::Unhandled(format!("\x1b[{row};{col}R").into_bytes())
+    }
+
+    #[test]
+    fn detects_kitty() {
+        assert!(detect_text_sizing(&[cpr(1, 1), cpr(1, 3), cpr(1, 5)]));
+    }
+
+    #[test]
+    fn rejects_foot() {
+        assert!(!detect_text_sizing(&[cpr(22, 1), cpr(22, 3), cpr(22, 4)]));
+    }
+
+    #[test]
+    fn rejects_missing_or_extra() {
+        assert!(!detect_text_sizing(&[]));
+        assert!(!detect_text_sizing(&[
+            cpr(1, 1),
+            cpr(1, 3),
+            cpr(1, 5),
+            cpr(1, 7)
+        ]));
+    }
 }
