@@ -18,6 +18,7 @@
 * Mermaid rendering broken (unless explicitly setting hide_codeblock_language=true).
 * Cancel pending image requests on quit instead of blocking.
 * Probe text sizing protocol on alternate screen to avoid printing the probe to stdout.
+* Crash "buffer areas must have the same x, y, and width" when the terminal is resized (e.g. tmux with clients of different sizes).
 
 ## [0.22.8] - 2026-10-13
 

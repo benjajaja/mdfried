@@ -114,6 +114,10 @@ fn render(
     while let Ok((mut buf, cursor_position)) = buf_in.recv() {
         let mut hide_cursor = false;
         terminal.draw(|frame| {
+            // `draw` has already autoresized to the real terminal size, which may be newer than
+            // the model's `screen_size` the buffer was made for. A mismatch would panic when
+            // diffing. The pending `Event::Resize` will trigger a correct redraw.
+            buf.resize(frame.area());
             std::mem::swap(frame.buffer_mut(), &mut buf);
             // frame.set_cursor_position(cursor_position);
             if let Some(cursor_position) = cursor_position {
