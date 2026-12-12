@@ -111,9 +111,13 @@ jobs:
             artifact_name: mdfried-ubuntu-22.04
             deb: true
             publish_dry_run: null
-          - os: macos-15-intel
+          # Intel Mac is cross-compiled on the arm64 runner: GitHub/Homebrew are dropping
+          # Intel runners, and the arm64 brew chafa can't link into an x86_64 binary.
+          - os: macos-latest
             container: null
             artifact_name: mdfried_macos_x86_64
+            target: x86_64-apple-darwin
+            cargo_features: --no-default-features --features svg,mermaid,pdf
             deb: null
             publish_dry_run: null
           - os: macos-latest
@@ -151,7 +155,12 @@ jobs:
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install chafa pkg-config gperf fontconfig
+          if [ -n "${{ matrix.target }}" ]; then
+            # cross-compiling: no chafa (wrong architecture)
+            brew install pkg-config gperf
+          else
+            brew install chafa pkg-config gperf fontconfig
+          fi
           echo "PKG_CONFIG_PATH=$(brew --prefix)/lib/pkgconfig:$(brew --prefix)/share/pkgconfig" >> $GITHUB_ENV
           # mupdf's vendored zlib defines fdopen as a NULL macro when TARGET_OS_MAC is
           # set, conflicting with macOS stdio.h's fdopen function declaration (parse errors).
@@ -164,6 +173,10 @@ jobs:
           profile: minimal
           toolchain: 1.92.0
           override: true
+
+      - name: Add Rust target
+        if: matrix.target
+        run: rustup target add ${{ matrix.target }}
 
       - name: Cache Rust dependencies
         uses: actions/cache@v3
@@ -179,12 +192,13 @@ jobs:
         uses: actions-rs/cargo@v1
         with:
           command: build
-          args: --release --locked --features pdf
+          args: --release --locked ${{ matrix.target && format('--target {0}', matrix.target) || '' }} ${{ matrix.cargo_features || '--features pdf' }}
 
       - name: Test binary works (macOS)
         if: runner.os == 'macOS'
         run: |
-          output=$(./target/release/mdfried --version)
+          # x86_64 binary runs on the arm64 runner through Rosetta
+          output=$(./target/${{ matrix.target && format('{0}/', matrix.target) || '' }}release/mdfried --version)
           echo "Output: $output"
           if [[ "$output" =~ ^mdfried\ [0-9]+\.[0-9]+\.[0-9]+.*$ ]]; then
             echo "✅ Binary works on macOS - Version: $output"
@@ -197,7 +211,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
-          path: ./target/release/mdfried
+          path: ./target/${{ matrix.target && format('{0}/', matrix.target) || '' }}release/mdfried
 
       - name: Install cargo-deb
         if: matrix.deb
