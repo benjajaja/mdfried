@@ -31,10 +31,10 @@ color-eyre = "0.6.5"
 clap = { version = "4.5.21", features = ["cargo", "derive"] }
 confy = "0.6.1"
 cosmic-text = "0.18.2"
-crossterm = { version = "0.29", features = ["use-dev-tty"] }
+crossterm = { version = "0.29.0", features = ["use-dev-tty"] }
 flexi_logger = { version = "0.31.7", features = ["buffer_writer"] }
 ghrepo = "0.7.1"
-image = "0.25.2"
+image = "0.25.6"
 itertools = "0.14.0"
 libc = { version = "0.2", default-features = false }
 log = { version = "0.4.28" }
@@ -44,7 +44,7 @@ notify = "8.1.0"
 notify-debouncer-mini = "0.6.0"
 open = "5.3.3"
 ratatui = { version = "0.30.2", features = ["serde", "crossterm_0_29"] }
-ratatui-image = { version = "12.0.0-rc.3", default-features = false, features = ["serde"] }
+ratatui-image = { version = "13.0.0-rc.1", default-features = false, features = ["serde"] }
 regex = "1.11.1"
 mermaid-rs-renderer = { version = "0.2.2", optional = true }
 mupdf = { version = "0.8", optional = true }
@@ -53,7 +53,7 @@ reqwest = { version = "0.11", default-features = false, features = ["rustls-tls"
 unicode-width = "0.2.2"
 serde = { version = "^1.0", features = ["derive"] }
 textwrap = "0.16.2"
-tokio = { version = "1.32.0", features = ["full"] }
+tokio = { version = "1.45.1", features = ["full"] }
 tokio-util = "0.7"
 url = "2.5.8"
 
