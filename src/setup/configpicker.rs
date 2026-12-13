@@ -17,10 +17,10 @@ pub enum ConfigResolution {
     Abort,
 }
 
-#[expect(clippy::too_many_lines)]
 /// Show `error` and ask what to do about it. With `fix_label`, there is a button that fixes the
 /// configuration file, otherwise the only options are to ignore or abort. The first letter of each
 /// button is its shortcut key.
+#[expect(clippy::too_many_lines)]
 pub fn interactive_resolve_config(
     error: &Error,
     fix_label: Option<&str>,
@@ -121,6 +121,12 @@ pub fn interactive_resolve_config(
                         ratatui::restore();
                         return Ok(options[focus].0);
                     }
+                    KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
+                        focus = (focus + 1) % options.len();
+                    }
+                    KeyCode::Left | KeyCode::Char('h') => {
+                        focus = (focus + options.len() - 1) % options.len();
+                    }
                     KeyCode::Char(c) if !modifiers.contains(KeyModifiers::CONTROL) => {
                         if let Some(i) = options.iter().position(|(_, text)| {
                             text.chars().next().map(|f| f.to_ascii_lowercase()) == Some(c)
@@ -131,12 +137,6 @@ pub fn interactive_resolve_config(
                             ratatui::restore();
                             return Err(Error::UserAbort("q"));
                         }
-                    }
-                    KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
-                        focus = (focus + 1) % options.len();
-                    }
-                    KeyCode::Left | KeyCode::Char('h') => {
-                        focus = (focus + options.len() - 1) % options.len();
                     }
                     KeyCode::Esc => {
                         // Exit on Escape

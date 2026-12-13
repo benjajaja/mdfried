@@ -3749,6 +3749,7 @@ dependencies = [
  "open",
  "pretty_assertions",
  "ratatui",
+ "ratatui-dumpster",
  "ratatui-image",
  "regex",
  "reqwest",
@@ -4631,6 +4632,13 @@ dependencies = [
  "crossterm 0.29.0",
  "instability",
  "ratatui-core",
+]
+
+[[package]]
+name = "ratatui-dumpster"
+version = "0.1.0"
+dependencies = [
+ "ratatui",
 ]
 
 [[package]]

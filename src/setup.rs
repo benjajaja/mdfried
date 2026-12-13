@@ -10,7 +10,7 @@ use ratatui::crossterm::{
 };
 use ratatui_image::{
     FontSize,
-    picker::{Capability, Picker, ProtocolType, cap_parser::QueryStdioOptions},
+    picker::{Capability, ClearArea, Picker, ProtocolType, cap_parser::QueryStdioOptions},
 };
 
 use crate::{
@@ -103,6 +103,7 @@ pub fn setup_graphics(
     force_font_setup: bool,
     no_cap_checks: bool,
     blacklist_protocols: Vec<ProtocolType>,
+    dump: bool,
 ) -> Result<SetupResult, Error> {
     let (mut picker, background_color, capabilities) = if no_cap_checks {
         (Picker::halfblocks(), None, Vec::new())
@@ -150,6 +151,11 @@ pub fn setup_graphics(
     // Sixel only has binary transparency, so its images are composited onto the terminal's
     // background (known only for sixel, see above). iTerm2 and kitty draw alpha themselves.
     picker.set_background_color(background_color.map(|c| (c.0[0], c.0[1], c.0[2])));
+    if dump {
+        // Dump output is append-only, so the area behind an image is always clear. Erasing it would
+        // only add cursor movement (`ECH`, `CUD`, `CUU`), which does not scroll.
+        picker.set_clear_area(ClearArea::Never);
+    }
 
     // tmux does not draw the Text Sizing Protocol correctly even if the outer terminal supports it
     // (its screen state gets out of sync), so don't use it there. Headers render as images instead.

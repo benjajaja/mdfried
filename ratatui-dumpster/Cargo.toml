@@ -1,0 +1,12 @@
+[package]
+name = "ratatui-dumpster"
+version = "0.1.0"
+edition = "2024"
+authors = ["Benjamin Große <ste3ls@gmail.com>"]
+description = "Dump a ratatui Buffer as plain, append-only ANSI lines, for piping and scrollback"
+repository = "https://github.com/benjajaja/mdfried"
+license = "GPL-3.0-or-later"
+rust-version = "1.86.0"
+
+[dependencies]
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29"] }

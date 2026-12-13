@@ -119,7 +119,6 @@ impl Model {
         }
     }
 
-    #[cfg(test)]
     pub fn has_pending_content(&self) -> bool {
         self.document.has_pending_content()
     }
@@ -244,6 +243,14 @@ impl Model {
                     .unwrap_or_default(),
             ),
         }
+    }
+
+    pub fn settled_lines(&self) -> u16 {
+        self.document.settled_lines()
+    }
+
+    pub fn page_end(&self, from: u16, max_rows: u16) -> u16 {
+        self.document.page_end(from, max_rows)
     }
 
     pub fn total_lines(&self) -> u16 {
