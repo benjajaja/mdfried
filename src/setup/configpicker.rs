@@ -10,46 +10,29 @@ use ratatui::{
 
 use crate::error::Error;
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum ConfigResolution {
-    Overwrite,
+    Fix,
     Ignore,
     Abort,
 }
 
-impl ConfigResolution {
-    fn next(&mut self) {
-        use ConfigResolution::{Abort, Ignore, Overwrite};
-        *self = match self {
-            Overwrite => Ignore,
-            Ignore => Abort,
-            Abort => Overwrite,
-        };
-    }
-
-    fn prev(&mut self) {
-        use ConfigResolution::{Abort, Ignore, Overwrite};
-        *self = match self {
-            Overwrite => Abort,
-            Ignore => Overwrite,
-            Abort => Ignore,
-        };
-    }
-}
-
-impl From<usize> for ConfigResolution {
-    fn from(value: usize) -> Self {
-        use ConfigResolution::{Abort, Ignore, Overwrite};
-        match value {
-            0 => Overwrite,
-            1 => Ignore,
-            _ => Abort,
-        }
-    }
-}
-
 #[expect(clippy::too_many_lines)]
-pub fn interactive_resolve_config(error: &Error) -> Result<ConfigResolution, Error> {
+/// Show `error` and ask what to do about it. With `fix_label`, there is a button that fixes the
+/// configuration file, otherwise the only options are to ignore or abort. The first letter of each
+/// button is its shortcut key.
+pub fn interactive_resolve_config(
+    error: &Error,
+    fix_label: Option<&str>,
+) -> Result<ConfigResolution, Error> {
+    let options: Vec<(ConfigResolution, &str)> = fix_label
+        .map(|label| (ConfigResolution::Fix, label))
+        .into_iter()
+        .chain([
+            (ConfigResolution::Ignore, "Ignore"),
+            (ConfigResolution::Abort, "Abort"),
+        ])
+        .collect();
     println!("{error}");
     crossterm::terminal::enable_raw_mode()?;
     let backend = CrosstermBackend::new(io::stdout());
@@ -61,7 +44,7 @@ pub fn interactive_resolve_config(error: &Error) -> Result<ConfigResolution, Err
     )?;
     terminal.clear()?;
 
-    let mut focus = ConfigResolution::Overwrite;
+    let mut focus = 0;
     loop {
         terminal.draw(|f| {
             let area = f.area();
@@ -88,20 +71,19 @@ pub fn interactive_resolve_config(error: &Error) -> Result<ConfigResolution, Err
 
             f.render_widget(Paragraph::new("What would you like to do?"), chunks[0]);
 
-            let buttons = ["Overwrite file with default config", "Ignore", "Abort"];
-
             let button_chunks = Layout::default()
                 .direction(Direction::Horizontal)
-                .constraints([
-                    Constraint::Fill(1),
-                    Constraint::Length(buttons[0].len() as u16 + 4),
-                    Constraint::Length(buttons[1].len() as u16 + 4),
-                    Constraint::Length(buttons[2].len() as u16 + 4),
-                ])
+                .constraints(
+                    std::iter::once(Constraint::Fill(1)).chain(
+                        options
+                            .iter()
+                            .map(|(_, text)| Constraint::Length(text.len() as u16 + 4)),
+                    ),
+                )
                 .split(chunks[2]);
 
-            for (i, &button_text) in buttons.iter().enumerate() {
-                let style = if ConfigResolution::from(i) == focus {
+            for (i, &(_, button_text)) in options.iter().enumerate() {
+                let style = if i == focus {
                     Style::default()
                         .bg(ratatui::style::Color::Blue)
                         .fg(ratatui::style::Color::Black)
@@ -137,28 +119,24 @@ pub fn interactive_resolve_config(error: &Error) -> Result<ConfigResolution, Err
                     KeyCode::Enter => {
                         terminal.clear()?;
                         ratatui::restore();
-                        return Ok(focus);
+                        return Ok(options[focus].0);
                     }
-                    KeyCode::Char('o') => {
-                        focus = ConfigResolution::Overwrite;
-                    }
-                    KeyCode::Char('i') => {
-                        focus = ConfigResolution::Ignore;
-                    }
-                    KeyCode::Char('a') => {
-                        focus = ConfigResolution::Abort;
+                    KeyCode::Char(c) if !modifiers.contains(KeyModifiers::CONTROL) => {
+                        if let Some(i) = options.iter().position(|(_, text)| {
+                            text.chars().next().map(|f| f.to_ascii_lowercase()) == Some(c)
+                        }) {
+                            focus = i;
+                        } else if c == 'q' {
+                            terminal.clear()?;
+                            ratatui::restore();
+                            return Err(Error::UserAbort("q"));
+                        }
                     }
                     KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
-                        focus.next();
+                        focus = (focus + 1) % options.len();
                     }
                     KeyCode::Left | KeyCode::Char('h') => {
-                        focus.prev();
-                    }
-                    KeyCode::Char('q') => {
-                        // Exit on q
-                        terminal.clear()?;
-                        ratatui::restore();
-                        return Err(Error::UserAbort("q"));
+                        focus = (focus + options.len() - 1) % options.len();
                     }
                     KeyCode::Esc => {
                         // Exit on Escape

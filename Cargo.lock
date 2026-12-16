@@ -4635,9 +4635,9 @@ dependencies = [
 
 [[package]]
 name = "ratatui-image"
-version = "13.0.0-rc.1"
+version = "13.0.0-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2a1d7cfdef6169a02e9476b13aa0ba5fcd4a4f9431f4ec05208097f7a53f3ef"
+checksum = "1efa92a855ba53c6eec0bbe6d272cead3e03b13400b2c3bcd165c4e4b019f06f"
 dependencies = [
  "base64-simd",
  "flate2",

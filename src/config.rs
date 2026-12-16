@@ -6,7 +6,13 @@ use ratatui::style::Color;
 use ratatui_image::picker::ProtocolType;
 use serde::{Deserialize, Serialize};
 
-use crate::error::Error;
+use crate::{
+    error::Error,
+    setup::configpicker::{
+        ConfigResolution::{Abort, Fix, Ignore},
+        interactive_resolve_config,
+    },
+};
 
 // The configuration struct used throughout the program.
 //
@@ -18,7 +24,7 @@ pub struct Config {
     pub watch_debounce_milliseconds: u64,
     pub enable_mouse_capture: bool,
     pub osc8_links: bool,
-    pub debug_override_protocol_type: Option<ProtocolType>,
+    pub blacklist_protocols: Vec<ProtocolType>,
     pub url_transform_command: Option<String>,
     pub theme: Theme,
     pub mermaid: MermaidConfig,
@@ -32,7 +38,7 @@ impl From<UserConfig> for Config {
             watch_debounce_milliseconds: uc.watch_debounce_milliseconds.unwrap_or(100),
             enable_mouse_capture: uc.enable_mouse_capture.unwrap_or(false),
             osc8_links: uc.osc8_links.unwrap_or(true),
-            debug_override_protocol_type: uc.debug_override_protocol_type,
+            blacklist_protocols: uc.blacklist_protocols.unwrap_or_default(),
             url_transform_command: uc.url_transform_command,
             mermaid: uc.mermaid.unwrap_or_default(),
             theme: uc.theme.unwrap_or_else(|| Theme {
@@ -54,7 +60,10 @@ pub struct UserConfig {
     pub watch_debounce_milliseconds: Option<u64>,
     pub enable_mouse_capture: Option<bool>,
     pub osc8_links: Option<bool>,
+    /// Removed: only read to offer migrating it to `blacklist_protocols`, see `warn_removed`.
     pub debug_override_protocol_type: Option<ProtocolType>,
+    /// Protocols that must not be used, even if the terminal supports them.
+    pub blacklist_protocols: Option<Vec<ProtocolType>>,
     pub url_transform_command: Option<String>,
     pub theme: Option<Theme>,
     pub mermaid: Option<MermaidConfig>,
@@ -404,33 +413,52 @@ pub fn store_font_family(config: &mut UserConfig, font_family: String) -> Result
 }
 
 pub fn load_or_ask() -> Result<UserConfig, Error> {
-    use crate::setup::configpicker::{
-        ConfigResolution::{Abort, Ignore, Overwrite},
-        interactive_resolve_config,
-    };
     let file_exists = get_configuration_file_path().is_some_and(|p| p.exists());
     if !file_exists {
         return Ok(UserConfig::default());
     }
-    confy::load::<UserConfig>(CONFIG_APP_NAME, CONFIG_CONFIG_NAME).or_else(|error| {
-        match interactive_resolve_config(&error.into())? {
-            Overwrite => {
-                let config = UserConfig::default();
-                store(&config)?;
-                crate::setup::notification::interactive_notification(
-                    "Config file has been overwritten...",
-                )?;
-                Ok(config)
-            }
-            Ignore => Ok(UserConfig::default()),
-            Abort => {
-                println!(
-                    "Aborted: edit and resolve configuration file errors or delete the file manually.",
-                );
-                Err(Error::UserAbort("aborted"))
-            }
+    let config = confy::load::<UserConfig>(CONFIG_APP_NAME, CONFIG_CONFIG_NAME)
+        .or_else(|error| resolve_unusable(&error.into()))?;
+    warn_removed(config)
+}
+
+/// The config file could not be loaded at all.
+fn resolve_unusable(error: &Error) -> Result<UserConfig, Error> {
+    match interactive_resolve_config(error, Some("Overwrite file with default config"))? {
+        Fix => {
+            let config = UserConfig::default();
+            store(&config)?;
+            crate::setup::notification::interactive_notification(
+                "Config file has been overwritten...",
+            )?;
+            Ok(config)
         }
-    })
+        Ignore => Ok(UserConfig::default()),
+        Abort => abort_config(),
+    }
+}
+
+/// The config file loaded, but uses an option that has been removed. Rewriting the file would lose
+/// its comments and formatting, so the user has to edit it.
+fn warn_removed(config: UserConfig) -> Result<UserConfig, Error> {
+    if config.debug_override_protocol_type.is_none() {
+        return Ok(config);
+    }
+    let error = Error::ConfigDeprecated(
+        "`debug_override_protocol_type` has been removed, use `blacklist_protocols` instead (to \
+         get the old Sixel behavior: `blacklist_protocols = [\"kitty\", \"iterm2\"]`, for iTerm2: \
+         `[\"kitty\"]`)",
+    );
+    match interactive_resolve_config(&error, None)? {
+        // The option is ignored.
+        Fix | Ignore => Ok(config),
+        Abort => abort_config(),
+    }
+}
+
+fn abort_config() -> Result<UserConfig, Error> {
+    println!("Aborted: edit and resolve configuration file errors or delete the file manually.");
+    Err(Error::UserAbort("aborted"))
 }
 
 // Write a default config file to stdout.
@@ -446,6 +474,7 @@ pub fn print_default() -> Result<(), Error> {
         enable_mouse_capture: Some(config.enable_mouse_capture),
         osc8_links: Some(config.osc8_links),
         debug_override_protocol_type: None,
+        blacklist_protocols: Some(Vec::new()),
         url_transform_command: Some("readable | html2text".to_owned()),
         theme: Some(Theme::defaults_for_print()),
         mermaid: Some(MermaidConfig::Command("mmdc -i - -o - -e png".to_owned())),

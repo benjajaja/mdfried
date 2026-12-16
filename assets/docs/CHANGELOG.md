@@ -7,8 +7,10 @@
 * `table_row_separators` setting, to draw a line between every table row.
 * `table_layout_algorithm` setting: `"proportional"` or `"greedy"`.
 * `table_symbols` setting, to override any of the 11 table border symbols.
+* `blacklist_protocols` setting, to never use the listed graphics protocols (`"Kitty"`, `"Iterm2"`, `"Sixel"`).
 
 ### Changed
+* `debug_override_protocol_type` config option and `--debug-override-protocol-type` flag are removed: mdfried warns on startup if the config file still has the option. Use `blacklist_protocols` instead.
 * Tables have rounded corners by default (set `table_symbols` for the old square ones).
 * Too-wide tables shrink proportionally by default: narrow columns stay whole and the longest column stays the widest (`table_layout_algorithm = "greedy"` for the old behavior).
 

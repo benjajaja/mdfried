@@ -24,7 +24,11 @@ use std::{
 use cosmic_text::fontdb::Database;
 use mdfrier::MdFrier;
 use ratatui::layout::Size;
-use ratatui_image::{Resize, picker::Picker, sliced::SlicedProtocol};
+use ratatui_image::{
+    Resize,
+    picker::{Capability, Picker},
+    sliced::SlicedProtocol,
+};
 use reqwest::Client;
 use tokio::{runtime::Builder, sync::RwLock, task::JoinSet};
 use tokio_util::sync::CancellationToken;
@@ -50,6 +54,7 @@ use crate::{
 pub fn worker_thread(
     document_source: SharedDocumentSource,
     picker: Picker,
+    capabilities: Vec<Capability>,
     renderer: Option<Box<FontRenderer>>,
     config: Config,
     deep_fry: bool,
@@ -116,6 +121,7 @@ pub fn worker_thread(
             let thread_renderer =
                 renderer.map(|renderer| Arc::new(std::sync::Mutex::new(renderer)));
             let thread_picker = Arc::new(picker);
+            let thread_capabilities = capabilities;
             let mut parser = MdFrier::new()?;
 
             for cmd in cmd_rx {
@@ -340,7 +346,7 @@ pub fn worker_thread(
                             .await??;
                         }
                         Cmd::Diagnose => {
-                            let mut diagnostics = Diagnostics::from_picker(&thread_picker);
+                            let mut diagnostics = Diagnostics::from_picker(&thread_picker, &thread_capabilities);
                             if let Some(renderer) = thread_renderer.clone() && let Ok(renderer) = renderer.lock() {
                                 diagnostics = diagnostics.with_renderer(&renderer);
                             };

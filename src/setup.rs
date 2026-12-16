@@ -77,9 +77,9 @@ fn detect_text_sizing(capabilities: &[Capability]) -> bool {
 
 pub enum SetupResult {
     Aborted,
-    TextSizing(Picker),
-    AsciiArt(Picker),
-    Complete(Picker, Box<FontRenderer>),
+    TextSizing(Picker, Vec<Capability>),
+    AsciiArt(Picker, Vec<Capability>),
+    Complete(Picker, Box<FontRenderer>, Vec<Capability>),
 }
 
 static JETBRAINS_MONO: &[u8] = include_bytes!("fonts/JetBrainsMonoNerdFont-Regular.ttf");
@@ -102,10 +102,10 @@ pub fn setup_graphics(
     config: &mut UserConfig,
     force_font_setup: bool,
     no_cap_checks: bool,
-    debug_override_protocol_type: Option<ProtocolType>,
+    blacklist_protocols: Vec<ProtocolType>,
 ) -> Result<SetupResult, Error> {
-    let (mut picker, background_color) = if no_cap_checks {
-        (Picker::halfblocks(), None)
+    let (mut picker, background_color, capabilities) = if no_cap_checks {
+        (Picker::halfblocks(), None, Vec::new())
     } else {
         // The text sizing probe prints visible (double-height) characters, which can move the
         // cursor and scroll the screen. Run it on the alternate screen, so the main screen is left
@@ -124,6 +124,7 @@ pub fn setup_graphics(
                 vec![TEXT_SIZING_QUERY.to_owned()]
             },
             terminal_background_color_osc: true,
+            blacklist_protocols,
             #[cfg(not(windows))]
             kitty_shared_memory_object: QueryStdioOptions::probe_kitty_smo(),
             #[cfg(not(windows))]
@@ -134,28 +135,31 @@ pub fn setup_graphics(
             // Leave the alternate screen, restoring the main screen and cursor as they were.
             let _ = execute!(tty, LeaveAlternateScreen);
         }
-        let picker = picker?;
+        let (picker, capabilities) = picker?;
         let mut bg = None;
         if picker.protocol_type() == ProtocolType::Sixel {
-            for cap in picker.capabilities() {
+            for cap in &capabilities {
                 if let Capability::Background(r, g, b) = cap {
                     bg = Some(Rgba::from([*r, *g, *b, 255]));
                 }
             }
         }
-        (picker, bg)
+        (picker, bg, capabilities)
     };
+
+    // Sixel only has binary transparency, so its images are composited onto the terminal's
+    // background (known only for sixel, see above). iTerm2 and kitty draw alpha themselves.
+    picker.set_background_color(background_color.map(|c| (c.0[0], c.0[1], c.0[2])));
 
     // tmux does not draw the Text Sizing Protocol correctly even if the outer terminal supports it
     // (its screen state gets out of sync), so don't use it there. Headers render as images instead.
-    let has_text_size_protocol =
-        !picker.tmux_detected() && detect_text_sizing(picker.capabilities());
+    let has_text_size_protocol = !picker.tmux_detected() && detect_text_sizing(&capabilities);
     if has_text_size_protocol {
-        return Ok(SetupResult::TextSizing(picker));
+        return Ok(SetupResult::TextSizing(picker, capabilities));
     }
 
     if picker.protocol_type() == ProtocolType::Halfblocks {
-        return Ok(SetupResult::AsciiArt(picker));
+        return Ok(SetupResult::AsciiArt(picker, capabilities));
     }
 
     let mut font_system = FontSystem::new_with_fonts([
@@ -214,11 +218,6 @@ pub fn setup_graphics(
 
     let font_size = picker.font_size();
 
-    if let Some(debug_override_protocol_type) = debug_override_protocol_type {
-        log::warn!("debug_override_protocol_type set to {debug_override_protocol_type:?}");
-        picker.set_protocol_type(debug_override_protocol_type);
-    }
-
     Ok(SetupResult::Complete(
         picker,
         Box::new(FontRenderer::new(
@@ -234,6 +233,7 @@ pub fn setup_graphics(
             }),
             background_color,
         )),
+        capabilities,
     ))
 }
 

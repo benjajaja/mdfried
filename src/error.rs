@@ -21,6 +21,7 @@ pub enum Error {
     Cli(clap::error::Error),
     Logger(FlexiLoggerError),
     Config(String, ConfyError),
+    ConfigDeprecated(&'static str),
     Io(io::Error),
     UrlParse(Option<url::ParseError>),
     Watch(String),
@@ -68,6 +69,13 @@ impl fmt::Display for Error {
                     err.source()
                         .map_or("no additional info".into(), ToString::to_string)
                 )
+            }
+            Error::ConfigDeprecated(msg) => {
+                let path = config::get_configuration_file_path().map_or_else(
+                    || "(not found)".into(),
+                    |p| p.to_string_lossy().into_owned(),
+                );
+                write!(f, "Configuration file {path}: {msg}")
             }
             Error::Io(err) => write!(f, "I/O error: {err}"),
             Error::Watch(msg) => write!(f, "Watch error: {msg}"),

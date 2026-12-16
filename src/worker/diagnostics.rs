@@ -22,10 +22,10 @@ pub struct FontDiagnostics {
 }
 
 impl Diagnostics {
-    pub(crate) fn from_picker(picker: &Picker) -> Self {
+    pub(crate) fn from_picker(picker: &Picker, capabilities: &[Capability]) -> Self {
         Self {
             protocol_type: picker.protocol_type(),
-            caps: picker.capabilities().clone(),
+            caps: capabilities.to_vec(),
             tmux_detected: picker.tmux_detected(),
             font_renderer: None,
         }

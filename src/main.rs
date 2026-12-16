@@ -39,7 +39,7 @@ use ratatui::{
 };
 
 use mdfrier::MarkdownLink;
-use ratatui_image::{picker::ProtocolType, protocol::Protocol, sliced::SlicedProtocol};
+use ratatui_image::{protocol::Protocol, sliced::SlicedProtocol};
 use setup::{SetupResult, setup_graphics};
 use tokio_util::sync::CancellationToken;
 
@@ -75,7 +75,6 @@ fn main() -> io::Result<()> {
             arg!(--"no-cap-checks" "Do not query the terminal stdin for capabilities.")
                 .value_parser(value_parser!(bool)),
         )
-        .arg(arg!(--"debug-override-protocol-type" <PROTOCOL> "Force graphics protocol to a specific type."))
         .arg(
             arg!(--log [FILE] "Log to a file with RUST_LOG, or stderr if omitted with RUST_LOG=debug.\nStderr should always be redirected, e.g. 2>/dev/pts/<tty> to pipe into another terminal.")
                 .num_args(0..=1)
@@ -208,30 +207,23 @@ fn main_with_args(matches: &ArgMatches) -> Result<(), Error> {
 
     let force_setup = *matches.get_one("setup").unwrap_or(&false);
     let no_cap_checks = *matches.get_one("no-cap-checks").unwrap_or(&false);
-    let debug_override_protocol_type = config.debug_override_protocol_type.or(matches
-        .get_one::<String>("debug-override-protocol-type")
-        .map(|s| match s.as_str() {
-            "Sixel" => ProtocolType::Sixel,
-            "Iterm2" => ProtocolType::Iterm2,
-            "Kitty" => ProtocolType::Kitty,
-            _ => ProtocolType::Halfblocks,
-        }));
-
     crossterm::terminal::enable_raw_mode()?;
 
-    let (picker, renderer, has_text_size_protocol) = {
+    let (picker, renderer, has_text_size_protocol, capabilities) = {
         let setup_result = setup_graphics(
             &mut user_config,
             force_setup,
             no_cap_checks,
-            debug_override_protocol_type,
+            config.blacklist_protocols.clone(),
         );
         match setup_result {
             Ok(result) => match result {
                 SetupResult::Aborted => return Err(Error::UserAbort("cancelled setup")),
-                SetupResult::TextSizing(picker) => (picker, None, true),
-                SetupResult::AsciiArt(picker) => (picker, None, false),
-                SetupResult::Complete(picker, renderer) => (picker, Some(renderer), false),
+                SetupResult::TextSizing(picker, caps) => (picker, None, true, caps),
+                SetupResult::AsciiArt(picker, caps) => (picker, None, false, caps),
+                SetupResult::Complete(picker, renderer, caps) => {
+                    (picker, Some(renderer), false, caps)
+                }
             },
             Err(err) => return Err(err),
         }
@@ -266,6 +258,7 @@ fn main_with_args(matches: &ArgMatches) -> Result<(), Error> {
     let worker_thread = worker_thread(
         document_source.clone(),
         picker,
+        capabilities,
         renderer,
         worker_config,
         deep_fry,
@@ -503,6 +496,7 @@ mod tests {
         let worker = worker_thread(
             document_source.clone(),
             picker,
+            Vec::new(),
             None,
             worker_config,
             false,
