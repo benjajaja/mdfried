@@ -24,7 +24,9 @@ use crate::{
     Cmd,
     config::{Config, Padding as ConfigPadding},
     cursor::{Cursor, CursorPointer},
-    document::{Document, FindMode, FindTarget, LineExtra, Section, SectionContent},
+    document::{
+        Document, FindMode, FindTarget, LineExtra, Section, SectionContent, sliced_delete_sequence,
+    },
     error::{CommandError, Error, NavigationError},
     sources::{
         BuiltIn, BuiltInResponse, DocumentHistoryEntry, DocumentSource, extend_url,
@@ -42,6 +44,9 @@ pub struct Model {
     pub last_error: Option<Error>,
     pub root_image_proto: Option<Protocol>,
     pub image_pages: Vec<SlicedProtocol>,
+    /// Escape sequences that delete Kitty images from the terminal, for images that are gone.
+    /// Drained by the renderer, see [`Model::take_pending_deletes`].
+    pending_deletes: Vec<String>,
     pub config: Config,
     document: Document,
     document_id: DocumentId,
@@ -108,6 +113,7 @@ impl Model {
             cursor: Cursor::default(),
             root_image_proto: None,
             image_pages: Vec::new(),
+            pending_deletes: Vec::new(),
             document: Document::default(),
             document_id: DocumentId::default(),
             document_source,
@@ -116,6 +122,34 @@ impl Model {
             event_rx,
             last_error: None,
             _shutdown: shutdown.drop_guard(),
+        }
+    }
+
+    fn delete_image_pages(&mut self) {
+        let deletes = self
+            .image_pages
+            .drain(..)
+            .filter_map(|p| sliced_delete_sequence(&p));
+        self.pending_deletes.extend(deletes);
+    }
+
+    /// Escape sequences that delete Kitty images of closed documents from the terminal. They
+    /// must be written to the terminal by the caller.
+    pub fn take_pending_deletes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_deletes)
+    }
+
+    /// Queue deletion of the Kitty images that are not visible, for when the app exits. What is
+    /// visible stays in the terminal, so it remains in the scrollback. The model must not be
+    /// rendered afterwards.
+    pub fn delete_hidden_images(&mut self) {
+        self.pending_deletes.extend(
+            self.document
+                .delete_sequences_outside(self.scroll, self.screen_size.height),
+        );
+        for entry in &self.document_history {
+            self.pending_deletes
+                .extend(entry.document.delete_sequences());
         }
     }
 
@@ -170,7 +204,9 @@ impl Model {
         self.cursor = Cursor::None;
         self.scroll = 0;
         self.input_queue = InputQueue::None;
-        self.image_pages.clear();
+        // The previous document is kept in the history, and still needs its images when we
+        // navigate back to it, but PDF pages are not.
+        self.delete_image_pages();
         self.open(text)
     }
 
@@ -184,11 +220,13 @@ impl Model {
             .pop()
             .ok_or(Error::Navigation(NavigationError::NoHistory))?;
         self.document_source.write(source)?;
-        self.document = document;
+        // The document we are leaving is closed for good, its images will not be shown again.
+        let closed = std::mem::replace(&mut self.document, document);
+        self.pending_deletes.extend(closed.delete_sequences());
         self.cursor = Cursor::None;
         self.scroll = scroll;
         self.input_queue = InputQueue::None;
-        self.image_pages.clear();
+        self.delete_image_pages();
 
         Ok(())
     }
@@ -281,7 +319,8 @@ impl Model {
                         log::debug!("stale event, ignoring");
                         continue;
                     }
-                    self.document.trim(last_section_id);
+                    let deletes = self.document.trim(last_section_id);
+                    self.pending_deletes.extend(deletes);
                     self.reload_search();
                     if let Some(updated) = self.document_source.read()?.return_text(text) {
                         self.document_source.write(updated)?;
@@ -872,15 +911,20 @@ mod tests {
 
     use std::sync::mpsc;
 
-    use mdfrier::SourceContent;
-    use ratatui::text::Line;
+    use image::DynamicImage;
+    use mdfrier::{MarkdownLink, SourceContent};
+    use ratatui::{layout::Size, text::Line};
+    use ratatui_image::{
+        protocol::kitty::{Kitty, KittyOptions},
+        sliced::SlicedProtocol,
+    };
 
     use crate::{
         Cmd, DocumentId, Event,
         config::UserConfig,
         cursor::{Cursor, CursorPointer},
         document::{Document, LineExtra, LinkReference, Section, SectionContent},
-        model::{InputQueue, Model},
+        model::{DocumentHistoryEntry, InputQueue, Model},
         sources::SharedDocumentSource,
     };
 
@@ -904,6 +948,7 @@ mod tests {
             last_error: None,
             root_image_proto: None,
             image_pages: Vec::new(),
+            pending_deletes: Vec::new(),
         }
     }
 
@@ -928,6 +973,80 @@ mod tests {
             );
         };
         assert_eq!(url.as_ptr(), expected_url.as_ptr());
+    }
+
+    fn kitty_section(id: usize, image_id: u32) -> Section {
+        let proto = SlicedProtocol::Kitty(
+            Kitty::new(
+                DynamicImage::new_rgb8(8, 8),
+                Size::new(2, 2),
+                image_id,
+                KittyOptions::default(),
+            )
+            .unwrap(),
+        );
+        Section {
+            id,
+            height: 2,
+            content: SectionContent::Image(
+                MarkdownLink {
+                    url: format!("img{id}.png"),
+                    description: String::new(),
+                },
+                proto,
+                Size::new(2, 2),
+                Size::new(2, 2),
+            ),
+        }
+    }
+
+    fn deleted_ids(seqs: &[String]) -> usize {
+        seqs.iter().filter(|s| s.contains("a=d")).count()
+    }
+
+    #[test]
+    fn trim_deletes_removed_kitty_images() {
+        let mut model = test_model();
+        model.document.push(kitty_section(1, 1));
+        model.document.push(kitty_section(2, 2));
+        model.document.push(kitty_section(3, 3));
+        let deletes = model.document.trim(Some(1));
+        assert_eq!(deleted_ids(&deletes), 2);
+    }
+
+    #[test]
+    fn exit_deletes_hidden_images_only() {
+        let mut model = test_model(); // 80x20
+        for id in 1..=4 {
+            model.document.push(kitty_section(id, id as u32)); // 2 rows each
+        }
+        // Hide the first section by scrolling past it, view is rows 3..23, all but #1 overlap.
+        model.scroll = 3;
+        let mut history_doc = Document::default();
+        history_doc.push(kitty_section(1, 9));
+        model.document_history.push(DocumentHistoryEntry {
+            source: model.document_source.read().unwrap(),
+            document: history_doc,
+            scroll: 0,
+        });
+        model.delete_hidden_images();
+        // Section #1 (rows 0-1) is hidden, #2 (rows 2-3) is partially visible, plus history.
+        assert_eq!(deleted_ids(&model.take_pending_deletes()), 2);
+    }
+
+    #[test]
+    fn history_pop_deletes_closed_document_only() {
+        let mut model = test_model();
+        model.document.push(kitty_section(1, 1));
+        let mut history_doc = Document::default();
+        history_doc.push(kitty_section(1, 2));
+        model.document_history.push(DocumentHistoryEntry {
+            source: model.document_source.read().unwrap(),
+            document: history_doc,
+            scroll: 0,
+        });
+        model.history_pop().unwrap();
+        assert_eq!(deleted_ids(&model.take_pending_deletes()), 1);
     }
 
     #[test]

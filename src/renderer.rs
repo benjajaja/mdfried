@@ -53,13 +53,20 @@ pub fn run_loop(mut terminal: DefaultTerminal, mut model: Model) -> Result<(), E
         .send(Buffer::empty(model.screen_size.into()))
         .expect("unreachable: channel has capacity 1");
 
-    let render_thread = thread::Builder::new()
-        .name("render".into())
-        .spawn(move || -> Result<(), Error> { render(terminal, buf_in_rx, buf_out_tx) })?;
+    // Kitty image deletions, written by the render thread to the terminal right before a frame.
+    let (delete_tx, delete_rx) = mpsc::channel::<String>();
+
+    let render_thread =
+        thread::Builder::new()
+            .name("render".into())
+            .spawn(move || -> Result<(), Error> {
+                render(terminal, buf_in_rx, buf_out_tx, delete_rx)
+            })?;
 
     let mut dropped = false;
     loop {
         let (had_events, _, had_reload) = model.process_events()?;
+        send_deletes(&mut model, &delete_tx);
 
         let (had_input, skip_render) = match keybindings::poll(had_events, &mut model)? {
             PollResult::Quit => break,
@@ -108,6 +115,10 @@ pub fn run_loop(mut terminal: DefaultTerminal, mut model: Model) -> Result<(), E
         }
     }
 
+    // Images that are visible are left alone on exit, so they stay in the scrollback.
+    model.delete_hidden_images();
+    send_deletes(&mut model, &delete_tx);
+    drop(delete_tx);
     drop(buf_in_tx); // Must drop before joining the threads!
     render_thread
         .join()
@@ -120,8 +131,10 @@ fn render(
     mut terminal: DefaultTerminal,
     buf_in: Receiver<(Buffer, Option<Position>)>,
     buf_out: SyncSender<Buffer>,
+    deletes: Receiver<String>,
 ) -> Result<(), Error> {
     while let Ok((mut buf, cursor_position)) = buf_in.recv() {
+        write_deletes(&mut terminal, &deletes)?;
         let mut hide_cursor = false;
         terminal.draw(|frame| {
             // `draw` has already autoresized to the real terminal size, which may be newer than
@@ -145,8 +158,32 @@ fn render(
             .send(buf)
             .map_err(|err| Error::Thread(format!("could not return buffer: {err}")))?;
     }
+    write_deletes(&mut terminal, &deletes)?;
     // Cursor might be in weird places, prompt or whatever should always show at the bottom now.
     Ok(terminal.set_cursor_position((0, terminal.size()?.height - 1))?)
+}
+
+/// Hand the model's pending Kitty image deletions over to the render thread.
+fn send_deletes(model: &mut Model, delete_tx: &mpsc::Sender<String>) {
+    for seq in model.take_pending_deletes() {
+        if delete_tx.send(seq).is_err() {
+            log::warn!("render thread gone, cannot delete Kitty images");
+            break;
+        }
+    }
+}
+
+/// Write the queued Kitty image deletions to the terminal, between two `draw` calls.
+fn write_deletes(terminal: &mut DefaultTerminal, deletes: &Receiver<String>) -> Result<(), Error> {
+    let mut wrote = false;
+    while let Ok(seq) = deletes.try_recv() {
+        terminal.backend_mut().write_all(seq.as_bytes())?;
+        wrote = true;
+    }
+    if wrote {
+        terminal.backend_mut().flush()?;
+    }
+    Ok(())
 }
 
 /// Render the full document to the main screen (no alternate screen, no interaction) and return.
