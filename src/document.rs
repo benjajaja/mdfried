@@ -37,6 +37,22 @@ use crate::{
     worker::ImageCache,
 };
 
+/// The escape sequence that deletes the image from the terminal, for Kitty images only.
+pub fn protocol_delete_sequence(proto: &Protocol) -> Option<String> {
+    match proto {
+        Protocol::Kitty(kitty) => kitty.delete_sequence(),
+        _ => None,
+    }
+}
+
+/// See [`protocol_delete_sequence`].
+pub fn sliced_delete_sequence(proto: &SlicedProtocol) -> Option<String> {
+    match proto {
+        SlicedProtocol::Kitty(kitty) => kitty.delete_sequence(),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub struct Document {
     sections: Vec<Section>,
@@ -192,16 +208,48 @@ impl Document {
         cache
     }
 
-    pub fn trim(&mut self, last_section_id: Option<usize>) {
+    /// Escape sequences that delete all Kitty images of this document from the terminal.
+    ///
+    /// The document must not be rendered afterwards.
+    pub fn delete_sequences(&self) -> Vec<String> {
+        self.sections
+            .iter()
+            .filter_map(|section| section.content.delete_sequence())
+            .collect()
+    }
+
+    /// Like [`Self::delete_sequences`], but skips images that are at least partially within the
+    /// `height` rows from line `scroll` on. Those stay in the terminal as they are displayed.
+    pub fn delete_sequences_outside(&self, scroll: u16, height: u16) -> Vec<String> {
+        let view_top = u32::from(scroll);
+        let view_bottom = view_top + u32::from(height);
+        let mut top = 0_u32;
+        let mut deletes = Vec::new();
+        for section in &self.sections {
+            let bottom = top + u32::from(section.height);
+            if (bottom <= view_top || top >= view_bottom)
+                && let Some(seq) = section.content.delete_sequence()
+            {
+                deletes.push(seq);
+            }
+            top = bottom;
+        }
+        deletes
+    }
+
+    /// Remove all sections after `last_section_id`. Returns the sequences that delete the removed
+    /// Kitty images from the terminal.
+    pub fn trim(&mut self, last_section_id: Option<usize>) -> Vec<String> {
         let Some(last_section_id) = last_section_id else {
             log::warn!("Document::trim without last_section_id, nothing parsed");
-            return;
+            return Vec::new();
         };
         if let Some(last) = self.sections.last()
             && last.id == last_section_id
         {
-            return;
+            return Vec::new();
         }
+        let mut deletes = Vec::new();
         if let Some(idx) = self
             .sections
             .iter()
@@ -209,9 +257,15 @@ impl Document {
         {
             log::debug!("trim: {idx} + 1");
             let removed: u16 = self.sections[idx + 1..].iter().map(|s| s.height).sum();
+            deletes.extend(
+                self.sections[idx + 1..]
+                    .iter()
+                    .filter_map(|section| section.content.delete_sequence()),
+            );
             self.sections.truncate(idx + 1);
             self.total_lines = self.total_lines.saturating_sub(removed);
         }
+        deletes
     }
 
     pub fn get_y(&self, CursorPointer { id, index }: &CursorPointer) -> Option<i16> {
@@ -536,6 +590,15 @@ pub enum SectionContent {
 }
 
 impl SectionContent {
+    /// The escape sequence that deletes this content's Kitty image from the terminal, if any.
+    pub fn delete_sequence(&self) -> Option<String> {
+        match self {
+            SectionContent::Image(_, proto, _, _) => sliced_delete_sequence(proto),
+            SectionContent::Header(_, _, Some(proto)) => protocol_delete_sequence(proto),
+            _ => None,
+        }
+    }
+
     pub fn add_search(&mut self, re: Option<&Regex>) {
         let lines = match self {
             SectionContent::Lines(lines) | SectionContent::Code(_, lines) => lines,
