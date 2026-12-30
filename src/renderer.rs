@@ -243,6 +243,18 @@ fn write_page(buf: &Buffer, page_lines: u16, out: &mut impl io::Write) -> Result
         // An image reaching past the page end is cut off: the next page starts after this one, so
         // rows must not be consumed that this page does not own.
         let covered = rows_covered_below(buf, y).min(page_lines - y - 1);
+        // A one column sixel is put back at its first row by ratatui-image, unlike wider images
+        // which leave the cursor in the last row. Where the terminal leaves the cursor is
+        // unknown, and a saved cursor row is wrong if the image scrolls the screen. So scroll
+        // first, to make room, and the image no longer needs to.
+        let narrow = one_column_sixel_rows_below(buf, y).min(page_lines - y - 1);
+        if narrow > 0 {
+            // One more row than the image has: some terminals (tmux) leave the cursor on the row
+            // below the image, which scrolls if the image ends at the bottom of the screen.
+            let reserve = narrow + 1;
+            out.write_all("\n".repeat(usize::from(reserve)).as_bytes())?;
+            write!(out, "\x1b[{reserve}A")?;
+        }
         ratatui_dumpster::write_buffer_row(buf, y, out)?;
         if covered > 0 && !is_text_sizing(buf, y) {
             // The image moved the cursor to its own last row (scrolling if needed), so its
@@ -255,6 +267,31 @@ fn write_page(buf: &Buffer, page_lines: u16, out: &mut impl io::Write) -> Result
         }
     }
     Ok(y)
+}
+
+/// How many rows below row `y` are covered by a sixel image that is one column wide and anchored
+/// at row `y`. Such an image has no skipped cell to its right, so [`rows_covered_below`] does not
+/// see it, and it needs no line break handling after it, since the cursor is put back at its
+/// first row.
+fn one_column_sixel_rows_below(buf: &Buffer, y: u16) -> u16 {
+    let area = *buf.area();
+    if y >= area.height {
+        return 0;
+    }
+    let skipped = |x: u16, y: u16| matches!(buf[(x, y)].diff_option, CellDiffOption::Skip);
+    (0..area.width)
+        .filter(|&x| {
+            !skipped(x, y)
+                && buf[(x, y)].symbol().contains("\x1bP")
+                && (x + 1 >= area.width || !skipped(x + 1, y))
+        })
+        .map(|x| {
+            (y + 1..area.height)
+                .take_while(|&below| skipped(x, below))
+                .count() as u16
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// Whether row `y` starts a big header drawn with the text sizing protocol, as opposed to an image.
@@ -294,7 +331,7 @@ mod tests {
         layout::Rect,
     };
 
-    use super::{rows_covered_below, write_page};
+    use super::{one_column_sixel_rows_below, rows_covered_below, write_page};
 
     /// An image area of `w` x `h` cells at (`x`, `y`): written first cell, all others skipped.
     fn image(buf: &mut Buffer, x: u16, y: u16, w: u16, h: u16) {
@@ -354,5 +391,21 @@ mod tests {
         assert_eq!(write_page(&buf, 5, &mut out).unwrap(), 5);
         let breaks = out.iter().filter(|&&b| b == b'\n').count();
         assert_eq!(breaks, 3); // row 0, the image (rows 1..4), row 4
+    }
+
+    /// A one column sixel is not an anchor for `rows_covered_below`, but makes room first.
+    #[test]
+    fn one_column_sixel_reserves_its_rows() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 10, 6));
+        image(&mut buf, 3, 1, 1, 3);
+        buf[(3, 1)].set_symbol("\x1b7\x1bPq#0\x1b\\\x1b8\x1b[C");
+        assert_eq!(rows_covered_below(&buf, 1), 0);
+        assert_eq!(one_column_sixel_rows_below(&buf, 1), 2);
+        assert_eq!(one_column_sixel_rows_below(&buf, 0), 0);
+        let mut out = Vec::new();
+        write_page(&buf, 5, &mut out).unwrap();
+        let out = String::from_utf8_lossy(&out);
+        assert!(out.contains("\n\n\n\x1b[3A"));
+        assert_eq!(out.matches('\n').count(), 5 + 3);
     }
 }
